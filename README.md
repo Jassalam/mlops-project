@@ -164,6 +164,28 @@ Then open [01-train-ml-model.ipynb](01-train-ml-model.ipynb) and select the Pyth
 
 Run the notebook from the project root. Python commands use `uv run`, so the environment is selected automatically; no manual activation is needed.
 
+## Taxi Training Pipeline
+
+The taxi model from the notebook is refactored into [`src/`](src/) and wired into a DVC pipeline at the repository root:
+
+| Stage | Command | Output |
+|---|---|---|
+| `download` | `python -m src.download_data` | `data/raw/<color>_tripdata_<year>-<month>.parquet` (from the public TLC bucket) |
+| `train` | `python -m src.train` | `models/model.joblib`, `models/model_metadata.json`, `reports/train_metrics.json` |
+
+Which month to train on and the split settings live in [`params.yaml`](params.yaml). Reproduce the pipeline with:
+
+```bash
+uv run dvc repro          # re-runs only stages whose code, data or params changed
+uv run dvc metrics show   # RMSE and row counts
+```
+
+`dvc.lock` pins the md5 of the downloaded data, the code and the parameters, so a change in the upstream file is visible as a changed lock. Each training run is logged to the `green-taxi-monitoring` MLflow experiment with its params, RMSE, model, the data file (with its md5 as the dataset digest) and the git commit, and is registered as `green-taxi-ride-duration@production`. Inspect runs with:
+
+```bash
+uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
+```
+
 ## References & Further Reading
 
 - [DVC Pipelines](https://dvc.org/doc/user-guide/pipelines): Version training inputs and reproduce dependent stages.

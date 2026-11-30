@@ -10,7 +10,7 @@ from urllib.request import urlretrieve
 import pandas as pd
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-DATA_DIR = ROOT_DIR / "data"
+DATA_DIR = ROOT_DIR / "data" / "raw"
 DATA_URL_TEMPLATE = (
     "https://d37ci6vzurychx.cloudfront.net/trip-data/"
     "{color}_tripdata_{year}-{month:02d}.parquet"
