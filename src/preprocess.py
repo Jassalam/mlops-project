@@ -25,14 +25,18 @@ MIN_DURATION_MIN, MAX_DURATION_MIN = 1, 60
 MIN_DISTANCE_MILES, MAX_DISTANCE_MILES = 0.1, 100
 
 
-def data_path(year: int, month: int, color: str = "green") -> Path:
+def data_path(
+    year: int, month: int, color: str = "green", data_dir: Path = DATA_DIR
+) -> Path:
     """Return the local path of one monthly trip-data file."""
-    return DATA_DIR / f"{color}_tripdata_{year}-{month:02d}.parquet"
+    return data_dir / f"{color}_tripdata_{year}-{month:02d}.parquet"
 
 
-def download_data(year: int, month: int, color: str = "green") -> Path:
+def download_data(
+    year: int, month: int, color: str = "green", data_dir: Path = DATA_DIR
+) -> Path:
     """Download one month of trip data unless it is already present."""
-    path = data_path(year, month, color)
+    path = data_path(year, month, color, data_dir)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         url = DATA_URL_TEMPLATE.format(color=color, year=year, month=month)

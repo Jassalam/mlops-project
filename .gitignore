@@ -166,3 +166,7 @@ cython_debug/
 /mlartifacts/
 /mlflow.db*
 
+
+# Monitoring outputs (taxi project)
+/monitoring/requests.csv
+/monitoring/reports/

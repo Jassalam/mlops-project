@@ -217,6 +217,56 @@ curl -X POST http://127.0.0.1:8000/predict \
 
 Because `trip_distance` is the measured taximeter distance, the API predicts durations for completed trips (historical replay), not ETAs at pickup. `uv run python -m src.check_api` smoke-tests the API in-process and runs in CI after training.
 
+### Monitoring (Prometheus, Grafana, Evidently)
+
+```mermaid
+flowchart LR
+    A["send_requests.py<br/>(2024-02 replay or --shift)"] --> B["FastAPI /predict"]
+    B --> C["/metrics"] --> D["Prometheus"] --> E["Grafana dashboard"]
+    B --> F["monitoring/requests.csv"] --> G["generate_report.py<br/>(Evidently)"]
+    H["Training month 2024-01<br/>+ model predictions"] --> G
+    G --> I["monitoring/reports/*.html + *.json"]
+```
+
+Run the stack (after `uv run dvc repro`):
+
+```bash
+docker compose up --build -d                       # API :8000, Prometheus :9090, Grafana :3000 (admin/admin)
+uv run python -m src.send_requests --n 1000        # replay real 2024-02 trips
+uv run python -m src.send_requests --n 1000 --shift  # deliberately shifted batch
+uv run python -m src.generate_report --last 1000   # Evidently report on the latest batch
+docker compose down
+```
+
+**Prometheus metrics** (`GET /metrics`):
+
+| Metric | Type | What it tracks |
+|---|---|---|
+| `taxi_api_http_requests_total{method,path,status}` | counter | Traffic, 422 validation rejects, 5xx errors |
+| `taxi_api_http_request_duration_seconds{path}` | histogram | Latency (p50/p95) |
+| `taxi_api_predicted_duration_minutes` | histogram | Distribution of model outputs |
+| `taxi_api_input_trip_distance_miles` | histogram | Distribution of the main numeric input |
+| `taxi_api_model_info{model_version,mlflow_run_id,dataset}` / `taxi_api_model_rmse_minutes` | gauge | Which model is served and its offline RMSE |
+
+**Grafana**: the provisioned *Green Taxi Trip Duration API* dashboard has a *Service health* row (predictions served, request rate, 5xx error rate, 422 rejects, requests by status, p50/p95 latency) and a *Model behaviour* row (served model version, offline RMSE, mean predicted duration, mean input distance, prediction percentiles and distribution).
+
+**Evidently**: every successful prediction is appended to `monitoring/requests.csv`. `src/generate_report.py` compares those rows (inputs + served prediction) with a 5,000-trip sample of the training month scored by the same model, using `DataDriftPreset` and `DataSummaryPreset`, and writes an HTML report plus a JSON drift summary to `monitoring/reports/`.
+
+Results for 500-request batches (drift score; ✓ = drift detected):
+
+| Batch | `trip_distance` (Wasserstein) | `prediction` (Wasserstein) | `PULocationID` (Jensen-Shannon) | `DOLocationID` (Jensen-Shannon) | Drifted columns |
+|---|---|---|---|---|---|
+| Control: held-out 2024-01 trips | 0.06 | 0.08 | 0.18 | 0.24 | 0 % |
+| Replay: real 2024-02 trips | 0.06 | 0.06 | 0.17 | 0.25 | 0 % |
+| Shifted: 2.5x distance, 5 pickup zones | **1.66 ✓** | **1.58 ✓** | **0.49 ✓** | 0.25 | 75 % |
+
+Interpretation:
+
+- February traffic looks like January: no drift in inputs or predictions, so the January model is still appropriate for it.
+- The shifted batch is flagged on exactly the columns that were changed, plus the prediction, which follows `trip_distance` (mean predicted duration jumps from ~13.8 to ~24 min, also visible on the Grafana dashboard). `DOLocationID`, which was not changed, is correctly not flagged.
+- With ~250 zone categories, a few hundred requests from an *unchanged* distribution already reach Jensen-Shannon distances of ~0.2 (see the control batch), so the default 0.1 threshold would flag drift on every batch. The categorical threshold is set to 0.3, above this sampling-noise floor.
+- Inputs are logged from a historical replay: `trip_distance` is the measured taximeter distance, so these checks monitor completed trips, not pickup-time requests.
+
 ## References & Further Reading
 
 - [DVC Pipelines](https://dvc.org/doc/user-guide/pipelines): Version training inputs and reproduce dependent stages.

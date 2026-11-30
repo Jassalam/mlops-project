@@ -5,6 +5,9 @@ Usage:
 """
 
 import asyncio
+import csv
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 import joblib
@@ -18,6 +21,10 @@ async def check_api() -> None:
     """Exercise health, model info, prediction and input validation."""
     # ASGITransport does not run the lifespan, so load the model explicitly.
     api.app.state.model, api.app.state.metadata = api.load_model()
+    api.record_model_metrics(api.app.state.metadata)
+    # Keep smoke checks out of the real monitoring request log.
+    tmp = TemporaryDirectory()
+    api.REQUEST_LOG_PATH = Path(tmp.name) / "requests.csv"
     expected = api.predict_duration(
         joblib.load(api.MODEL_PATH), api.TripFeatures(**EXAMPLE_TRIP)
     )
@@ -47,7 +54,24 @@ async def check_api() -> None:
             invalid = await client.post("/predict", json=bad)
             assert invalid.status_code == 422, (bad, invalid.text)
 
-    print(f"API checks passed: health, model info, prediction {body}, HTTP 422.")
+        metrics = (await client.get("/metrics")).text
+        for name in (
+            'taxi_api_http_requests_total{method="POST",path="/predict",status="200"}',
+            'taxi_api_http_requests_total{method="POST",path="/predict",status="422"}',
+            "taxi_api_predicted_duration_minutes_count",
+            "taxi_api_model_info{",
+        ):
+            assert name in metrics, f"missing metric {name}"
+
+    with api.REQUEST_LOG_PATH.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 1 and rows[0]["PULocationID"] == "74", rows
+    tmp.cleanup()
+
+    print(
+        f"API checks passed: health, model info, prediction {body}, HTTP 422, "
+        "Prometheus metrics and request logging."
+    )
 
 
 if __name__ == "__main__":
