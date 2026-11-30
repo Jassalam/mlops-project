@@ -190,6 +190,33 @@ uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 
 [`.github/workflows/train-taxi.yaml`](.github/workflows/train-taxi.yaml) runs on pushes to `main` and pull requests that touch `src/`, `params.yaml`, `dvc.yaml`, `dvc.lock` or dependencies, and manually via **Run workflow**. It installs the locked environment (`uv sync --locked`), runs `uv run dvc repro`, checks that the downloaded data matches the md5 pinned in `dvc.lock`, writes the metrics diff to the job summary, and uploads the model, metrics and MLflow store (`mlflow.db`, `mlruns/`) as a workflow artifact. Set a `MLFLOW_TRACKING_URI` repository secret to log to a remote MLflow server instead.
 
+### Prediction API
+
+[`src/api.py`](src/api.py) serves the model trained by `dvc repro` (`models/model.joblib`), loading it once at startup and applying the same feature preparation as training.
+
+```bash
+uv run uvicorn src.api:app --reload        # Swagger UI at http://127.0.0.1:8000/docs
+# or in Docker, mounting the trained model:
+docker build -t taxi-api . && docker run --rm -p 8000:8000 -v "$PWD/models:/app/models:ro" taxi-api
+```
+
+Example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 1.5}'
+# {"duration_minutes": 9.81, "model_version": "3", "mlflow_run_id": "..."}
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness check |
+| `GET /model` | Served model metadata: dataset, data md5, RMSE, MLflow run and registry version |
+| `POST /predict` | Predict duration in minutes. Zone IDs must be 1-265 and `trip_distance` 0.1-100 miles (the training range); invalid input returns HTTP 422 |
+
+Because `trip_distance` is the measured taximeter distance, the API predicts durations for completed trips (historical replay), not ETAs at pickup. `uv run python -m src.check_api` smoke-tests the API in-process and runs in CI after training.
+
 ## References & Further Reading
 
 - [DVC Pipelines](https://dvc.org/doc/user-guide/pipelines): Version training inputs and reproduce dependent stages.
