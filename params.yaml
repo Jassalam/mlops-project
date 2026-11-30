@@ -1,0 +1,9 @@
+# Which monthly batch of NYC TLC trip data to train on.
+data:
+  color: green
+  year: 2024
+  month: 1
+
+train:
+  test_size: 0.2
+  random_state: 42

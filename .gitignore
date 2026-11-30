@@ -166,5 +166,3 @@ cython_debug/
 /mlartifacts/
 /mlflow.db*
 
-# Taxi model artifacts
-/models/

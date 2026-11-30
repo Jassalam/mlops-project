@@ -1,0 +1,31 @@
+stages:
+  download:
+    cmd: >-
+      uv run python -m src.download_data
+      --year ${data.year} --month ${data.month} --color ${data.color}
+    deps:
+      - src/download_data.py
+    params:
+      - data
+    outs:
+      - data/raw
+
+  train:
+    cmd: >-
+      uv run python -m src.train
+      --year ${data.year} --month ${data.month} --color ${data.color}
+      --test-size ${train.test_size} --random-state ${train.random_state}
+    deps:
+      - src/preprocess.py
+      - src/train.py
+      - data/raw
+      - uv.lock
+    params:
+      - data
+      - train
+    outs:
+      - models/model.joblib
+      - models/model_metadata.json
+    metrics:
+      - reports/train_metrics.json:
+          cache: false
