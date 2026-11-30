@@ -1,0 +1,94 @@
+name: Train Taxi Model
+
+# Retrain whenever training code, pipeline definition, params or dependencies
+# change, and on demand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/train-taxi.yaml"
+      - ".python-version"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/**"
+      - "params.yaml"
+      - "dvc.yaml"
+      - "dvc.lock"
+  pull_request:
+    paths:
+      - ".github/workflows/train-taxi.yaml"
+      - ".python-version"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/**"
+      - "params.yaml"
+      - "dvc.yaml"
+      - "dvc.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: train-taxi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Use a remote MLflow server if the secret is set; otherwise log to a
+      # local SQLite store that is uploaded as a workflow artifact.
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || 'sqlite:///mlflow.db' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: "0.13.5"
+
+      - name: Install project dependencies
+        run: uv sync --locked
+
+      - name: Reproduce the DVC pipeline (download + train + MLflow logging)
+        run: uv run dvc repro
+
+      - name: Verify training data matches the version pinned in dvc.lock
+        run: |
+          uv run python - <<'EOF'
+          import subprocess, sys, yaml
+          def data_hash(lock):
+              return yaml.safe_load(lock)["stages"]["download"]["outs"][0]["md5"]
+          pinned = data_hash(subprocess.check_output(["git", "show", "HEAD:dvc.lock"], text=True))
+          current = data_hash(open("dvc.lock").read())
+          print(f"pinned={pinned} current={current}")
+          sys.exit(0 if pinned == current else "Training data differs from dvc.lock")
+          EOF
+
+      - name: Summarize training run
+        run: |
+          {
+            echo "## Taxi training run"
+            echo
+            echo '```'
+            uv run dvc metrics diff HEAD --all
+            echo '```'
+            echo
+            echo '```json'
+            cat models/model_metadata.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload model, metrics and MLflow store
+        uses: actions/upload-artifact@v4
+        with:
+          name: taxi-training-${{ github.run_id }}
+          path: |
+            models/
+            reports/
+            dvc.lock
+            mlflow.db
+            mlruns/
+          if-no-files-found: warn
+          retention-days: 14

@@ -186,6 +186,10 @@ uv run dvc metrics show   # RMSE and row counts
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 ```
 
+### Automated Retraining (GitHub Actions)
+
+[`.github/workflows/train-taxi.yaml`](.github/workflows/train-taxi.yaml) runs on pushes to `main` and pull requests that touch `src/`, `params.yaml`, `dvc.yaml`, `dvc.lock` or dependencies, and manually via **Run workflow**. It installs the locked environment (`uv sync --locked`), runs `uv run dvc repro`, checks that the downloaded data matches the md5 pinned in `dvc.lock`, writes the metrics diff to the job summary, and uploads the model, metrics and MLflow store (`mlflow.db`, `mlruns/`) as a workflow artifact. Set a `MLFLOW_TRACKING_URI` repository secret to log to a remote MLflow server instead.
+
 ## References & Further Reading
 
 - [DVC Pipelines](https://dvc.org/doc/user-guide/pipelines): Version training inputs and reproduce dependent stages.
