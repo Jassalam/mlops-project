@@ -66,6 +66,9 @@ jobs:
           sys.exit(0 if pinned == current else "Training data differs from dvc.lock")
           EOF
 
+      - name: Smoke test the prediction API with the new model
+        run: uv run python -m src.check_api
+
       - name: Summarize training run
         run: |
           {
